@@ -1,0 +1,660 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Hostel {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  name             String
+  address          String?
+  timezone         String   @default("Asia/Kolkata")
+  officeHours      String   @default("Mon-Sat 08:00 - 20:00")
+  emergencyContact String?
+  reopenWindowDays Int      @default(7)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  users            User[]
+  buildings        Building[]
+  rooms            Room[]
+  residentProfiles ResidentProfile[]
+  roomAllocations  RoomAllocation[]
+  staffProfiles    StaffProfile[]
+  categories       MaintenanceCategory[]
+  assets           Asset[]
+  tickets          MaintenanceTicket[]
+  suppliers        Supplier[]
+  inventoryItems   InventoryItem[]
+  stockMovements   StockMovement[]
+  preventivePlans  PreventiveMaintenancePlan[]
+  preventiveTasks  PreventiveTask[]
+  announcements    Announcement[]
+  notifications    Notification[]
+  feedbacks        Feedback[]
+  auditLogs        AuditLog[]
+  settings         SystemSetting[]
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  fullName            String
+  phone               String?
+  passwordHash        String
+  role                String    @default("RESIDENT") // SUPER_ADMIN | HOSTEL_ADMIN | SUPERVISOR | TECHNICIAN | RESIDENT | SECURITY
+  hostelId            String?
+  isActive            Boolean   @default(true)
+  mustChangePassword  Boolean   @default(false)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  hostel                  Hostel?                 @relation(fields: [hostelId], references: [id], onDelete: SetNull)
+  refreshTokens           RefreshToken[]
+  passwordResetTokens     PasswordResetToken[]
+  residentProfile         ResidentProfile?
+  staffProfile            StaffProfile?
+  createdTickets          MaintenanceTicket[]     @relation("TicketCreator")
+  assignedTickets         MaintenanceTicket[]     @relation("TicketAssignee")
+  ticketComments          TicketComment[]
+  ticketAttachments       TicketAttachment[]
+  statusChanges           TicketStatusHistory[]
+  assignmentsReceived     TicketAssignment[]      @relation("AssignmentTechnician")
+  assignmentsGiven        TicketAssignment[]      @relation("AssignmentAssigner")
+  stockMovements          StockMovement[]
+  workOrderParts          WorkOrderPart[]
+  preventivePlansAssigned PreventiveMaintenancePlan[]
+  preventiveTasksAssigned PreventiveTask[]        @relation("TaskAssignee")
+  preventiveTasksDone     PreventiveTask[]        @relation("TaskCompleter")
+  announcements           Announcement[]
+  notifications           Notification[]
+  notificationPref        NotificationPreference?
+  feedbacks               Feedback[]
+  auditLogs               AuditLog[]
+  serviceRecords          AssetServiceRecord[]
+  updatedSettings         SystemSetting[]
+
+  @@index([hostelId, role])
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Building {
+  id        String   @id @default(uuid())
+  hostelId  String
+  code      String
+  name      String
+  block     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  hostel          Hostel                      @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  floors          Floor[]
+  rooms           Room[]
+  assets          Asset[]
+  tickets         MaintenanceTicket[]
+  preventivePlans PreventiveMaintenancePlan[]
+  announcements   Announcement[]
+
+  @@unique([hostelId, code])
+  @@index([hostelId])
+}
+
+model Floor {
+  id         String   @id @default(uuid())
+  buildingId String
+  number     Int
+  label      String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  building      Building       @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  rooms         Room[]
+  announcements Announcement[]
+
+  @@unique([buildingId, number])
+}
+
+model Room {
+  id         String   @id @default(uuid())
+  hostelId   String
+  buildingId String
+  floorId    String
+  number     String
+  roomType   String   @default("SHARED") // SINGLE | DOUBLE | SHARED | COMMON
+  capacity   Int      @default(2)
+  status     String   @default("ACTIVE") // ACTIVE | MAINTENANCE | CLOSED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  hostel        Hostel              @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  building      Building            @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  floor         Floor               @relation(fields: [floorId], references: [id], onDelete: Cascade)
+  beds          Bed[]
+  allocations   RoomAllocation[]
+  assets        Asset[]
+  tickets       MaintenanceTicket[]
+  announcements Announcement[]
+
+  @@unique([buildingId, number])
+  @@index([hostelId])
+}
+
+model Bed {
+  id         String   @id @default(uuid())
+  roomId     String
+  label      String
+  isOccupied Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  room        Room             @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  allocations RoomAllocation[]
+
+  @@unique([roomId, label])
+}
+
+model ResidentProfile {
+  id         String   @id @default(uuid())
+  userId     String   @unique
+  hostelId   String
+  studentId  String
+  status     String   @default("ACTIVE") // ACTIVE | CHECKED_OUT | SUSPENDED
+  moveInDate DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hostel      Hostel           @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  allocations RoomAllocation[]
+
+  @@unique([hostelId, studentId])
+  @@index([hostelId])
+}
+
+model RoomAllocation {
+  id                String    @id @default(uuid())
+  hostelId          String
+  residentProfileId String
+  roomId            String
+  bedId             String?
+  isActive          Boolean   @default(true)
+  allocatedAt       DateTime  @default(now())
+  releasedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  hostel          Hostel          @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  residentProfile ResidentProfile @relation(fields: [residentProfileId], references: [id], onDelete: Cascade)
+  room            Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  bed             Bed?            @relation(fields: [bedId], references: [id], onDelete: SetNull)
+
+  @@index([hostelId, isActive])
+  @@index([roomId])
+}
+
+model StaffProfile {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  hostelId      String
+  staffCode     String
+  specialty     String   @default("General")
+  shiftStart    String   @default("09:00")
+  shiftEnd      String   @default("18:00")
+  isAvailable   Boolean  @default(true)
+  maxActiveJobs Int      @default(6)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hostel Hostel @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+
+  @@unique([hostelId, staffCode])
+  @@index([hostelId])
+}
+
+model MaintenanceCategory {
+  id                   String   @id @default(uuid())
+  hostelId             String
+  name                 String
+  slug                 String
+  description          String?
+  defaultPriority      String   @default("NORMAL")
+  slaResponseMinutes   Int      @default(240)
+  slaResolutionMinutes Int      @default(1440)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  hostel          Hostel                      @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  tickets         MaintenanceTicket[]
+  preventivePlans PreventiveMaintenancePlan[]
+
+  @@unique([hostelId, slug])
+  @@index([hostelId])
+}
+
+model Asset {
+  id             String    @id @default(uuid())
+  hostelId       String
+  buildingId     String?
+  roomId         String?
+  assetCode      String
+  name           String
+  category       String
+  serialNumber   String?
+  manufacturer   String?
+  purchaseDate   DateTime?
+  warrantyExpiry DateTime?
+  condition      String    @default("GOOD") // GOOD | FAIR | POOR | OUT_OF_SERVICE
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  hostel         Hostel               @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  building       Building?            @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  room           Room?                @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  tickets        MaintenanceTicket[]
+  serviceRecords AssetServiceRecord[]
+
+  @@unique([hostelId, assetCode])
+  @@index([hostelId])
+}
+
+model AssetServiceRecord {
+  id           String   @id @default(uuid())
+  assetId      String
+  ticketId     String?
+  technicianId String?
+  serviceDate  DateTime @default(now())
+  summary      String
+  cost         Float    @default(0)
+  createdAt    DateTime @default(now())
+
+  asset      Asset              @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  ticket     MaintenanceTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  technician User?              @relation(fields: [technicianId], references: [id], onDelete: SetNull)
+
+  @@index([assetId])
+}
+
+model MaintenanceTicket {
+  id                  String    @id @default(uuid())
+  ticketNumber        String    @unique
+  hostelId            String
+  buildingId          String?
+  roomId              String?
+  assetId             String?
+  categoryId          String
+  createdById         String
+  assignedToId        String?
+  title               String
+  description         String
+  priority            String    @default("NORMAL") // EMERGENCY | HIGH | NORMAL | LOW
+  status              String    @default("SUBMITTED") // DRAFT | SUBMITTED | UNDER_REVIEW | ASSIGNED | IN_PROGRESS | WAITING_FOR_PARTS | WAITING_FOR_RESIDENT | RESOLVED | CLOSED | REOPENED | REJECTED
+  preferredAccessTime String?
+  slaDueAt            DateTime?
+  firstRespondedAt    DateTime?
+  resolvedAt          DateTime?
+  closedAt            DateTime?
+  isEscalated         Boolean   @default(false)
+  escalatedAt         DateTime?
+  labourMinutes       Int       @default(0)
+  resolutionNotes     String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  hostel         Hostel                @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  building       Building?             @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  room           Room?                 @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  asset          Asset?                @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  category       MaintenanceCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy      User                  @relation("TicketCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignedTo     User?                 @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  attachments    TicketAttachment[]
+  comments       TicketComment[]
+  statusHistory  TicketStatusHistory[]
+  assignments    TicketAssignment[]
+  partsUsed      WorkOrderPart[]
+  stockMovements StockMovement[]
+  notifications  Notification[]
+  feedback       Feedback?
+  serviceRecords AssetServiceRecord[]
+
+  @@index([hostelId, status])
+  @@index([hostelId, priority])
+  @@index([hostelId, createdAt])
+  @@index([assignedToId])
+  @@index([createdById])
+  @@index([roomId])
+  @@index([categoryId])
+}
+
+model TicketAttachment {
+  id           String   @id @default(uuid())
+  ticketId     String
+  uploadedById String
+  kind         String   @default("ISSUE") // ISSUE | BEFORE | AFTER | EVIDENCE
+  originalName String
+  storedName   String   @unique
+  mimeType     String
+  sizeBytes    Int
+  createdAt    DateTime @default(now())
+
+  ticket     MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  uploadedBy User              @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([ticketId])
+}
+
+model TicketComment {
+  id         String   @id @default(uuid())
+  ticketId   String
+  authorId   String
+  body       String
+  isInternal Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  ticket MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User              @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, isInternal])
+}
+
+model TicketStatusHistory {
+  id          String   @id @default(uuid())
+  ticketId    String
+  changedById String
+  fromStatus  String?
+  toStatus    String
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  ticket    MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  changedBy User              @relation(fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+}
+
+model TicketAssignment {
+  id           String    @id @default(uuid())
+  ticketId     String
+  technicianId String
+  assignedById String
+  status       String    @default("ASSIGNED") // ASSIGNED | ACCEPTED | DECLINED | REASSIGNED | COMPLETED
+  reason       String?
+  respondedAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  ticket     MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  technician User              @relation("AssignmentTechnician", fields: [technicianId], references: [id], onDelete: Restrict)
+  assignedBy User              @relation("AssignmentAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([ticketId])
+  @@index([technicianId])
+}
+
+model Supplier {
+  id          String   @id @default(uuid())
+  hostelId    String
+  name        String
+  contactName String?
+  phone       String?
+  email       String?
+  address     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  hostel Hostel          @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  items  InventoryItem[]
+
+  @@index([hostelId])
+}
+
+model InventoryItem {
+  id             String   @id @default(uuid())
+  hostelId       String
+  supplierId     String?
+  sku            String
+  name           String
+  category       String
+  unit           String   @default("pcs")
+  quantityOnHand Int      @default(0)
+  minStockLevel  Int      @default(5)
+  unitCost       Float    @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  hostel         Hostel          @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  stockMovements StockMovement[]
+  workOrderParts WorkOrderPart[]
+
+  @@unique([hostelId, sku])
+  @@index([hostelId])
+}
+
+model StockMovement {
+  id            String   @id @default(uuid())
+  hostelId      String
+  itemId        String
+  performedById String
+  ticketId      String?
+  type          String // STOCK_IN | STOCK_OUT | WORK_ORDER | ADJUSTMENT
+  quantity      Int
+  note          String?
+  createdAt     DateTime @default(now())
+
+  hostel      Hostel             @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  item        InventoryItem      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  performedBy User               @relation(fields: [performedById], references: [id], onDelete: Restrict)
+  ticket      MaintenanceTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([hostelId, createdAt])
+  @@index([itemId])
+}
+
+model WorkOrderPart {
+  id        String   @id @default(uuid())
+  ticketId  String
+  itemId    String
+  usedById  String
+  quantity  Int
+  unitCost  Float
+  createdAt DateTime @default(now())
+
+  ticket MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  item   InventoryItem     @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  usedBy User              @relation(fields: [usedById], references: [id], onDelete: Restrict)
+
+  @@index([ticketId])
+}
+
+model PreventiveMaintenancePlan {
+  id            String   @id @default(uuid())
+  hostelId      String
+  buildingId    String?
+  categoryId    String?
+  assignedToId  String?
+  title         String
+  description   String?
+  frequency     String   @default("MONTHLY") // DAILY | WEEKLY | MONTHLY | QUARTERLY | YEARLY
+  checklistJson String   @default("[]")
+  nextDueDate   DateTime
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  hostel     Hostel               @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  building   Building?            @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  category   MaintenanceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  assignedTo User?                @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  tasks      PreventiveTask[]
+
+  @@index([hostelId, nextDueDate])
+}
+
+model PreventiveTask {
+  id                 String    @id @default(uuid())
+  planId             String
+  hostelId           String
+  assignedToId       String?
+  completedById      String?
+  title              String
+  dueDate            DateTime
+  status             String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED | OVERDUE
+  checklistStateJson String    @default("[]")
+  completionNotes    String?
+  completedAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  plan        PreventiveMaintenancePlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  hostel      Hostel                    @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  assignedTo  User?                     @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  completedBy User?                     @relation("TaskCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+
+  @@index([hostelId, status, dueDate])
+}
+
+model Announcement {
+  id               String    @id @default(uuid())
+  hostelId         String
+  authorId         String
+  title            String
+  body             String
+  targetScope      String    @default("ALL") // ALL | BUILDING | FLOOR | ROOM
+  targetBuildingId String?
+  targetFloorId    String?
+  targetRoomId     String?
+  severity         String    @default("INFO") // INFO | WARNING | URGENT
+  startsAt         DateTime  @default(now())
+  expiresAt        DateTime?
+  isActive         Boolean   @default(true)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  hostel         Hostel    @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  author         User      @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  targetBuilding Building? @relation(fields: [targetBuildingId], references: [id], onDelete: SetNull)
+  targetFloor    Floor?    @relation(fields: [targetFloorId], references: [id], onDelete: SetNull)
+  targetRoom     Room?     @relation(fields: [targetRoomId], references: [id], onDelete: SetNull)
+
+  @@index([hostelId, isActive, startsAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  hostelId  String?
+  ticketId  String?
+  type      String
+  title     String
+  body      String
+  isRead    Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hostel Hostel?            @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  ticket MaintenanceTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model NotificationPreference {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  inAppEmergency Boolean  @default(true)
+  inAppUpdates   Boolean  @default(true)
+  emailEnabled   Boolean  @default(false)
+  emailEmergency Boolean  @default(false)
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Feedback {
+  id         String   @id @default(uuid())
+  ticketId   String   @unique
+  residentId String
+  hostelId   String
+  rating     Int
+  comment    String?
+  createdAt  DateTime @default(now())
+
+  ticket   MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  resident User              @relation(fields: [residentId], references: [id], onDelete: Restrict)
+  hostel   Hostel            @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+
+  @@index([hostelId, rating])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  hostelId     String?
+  actorId      String?
+  action       String
+  entityType   String
+  entityId     String?
+  metadataJson String?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  hostel Hostel? @relation(fields: [hostelId], references: [id], onDelete: SetNull)
+  actor  User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([hostelId, createdAt])
+  @@index([action])
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid())
+  hostelId    String?
+  key         String
+  valueJson   String
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  hostel    Hostel? @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([hostelId, key])
+}
