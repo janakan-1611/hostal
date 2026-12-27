@@ -1,5 +1,5 @@
 {
-  "installCommand": "npm ci --prefix frontend",
+  "installCommand": "npm ci --include=dev --prefix frontend",
   "buildCommand": "VITE_BASE=/ VITE_DEMO_MODE=${VITE_DEMO_MODE:-true} npm run build --prefix frontend",
   "outputDirectory": "frontend/dist",
   "rewrites": [
