@@ -41,6 +41,7 @@ model Hostel {
   settings         SystemSetting[]
   faceProfiles     FaceProfile[]
   attendanceRecords AttendanceRecord[]
+  outpasses        Outpass[]
 }
 
 model User {
@@ -86,6 +87,10 @@ model User {
   faceProfile             FaceProfile?
   attendanceRecords       AttendanceRecord[]
   attendanceVerified      AttendanceRecord[]      @relation("AttendanceVerifier")
+  outpassesRequested      Outpass[]               @relation("OutpassStudent")
+  outpassesDecided        Outpass[]               @relation("OutpassWarden")
+  outpassesExited         Outpass[]               @relation("OutpassExitGuard")
+  outpassesEntered        Outpass[]               @relation("OutpassEntryGuard")
 
   @@index([hostelId, role])
   @@index([email])
@@ -704,4 +709,35 @@ model AttendanceRecord {
   @@unique([userId, date])
   @@index([hostelId, date])
   @@index([userId, date])
+}
+
+model Outpass {
+  id              String    @id @default(uuid())
+  passCode        String    @unique
+  hostelId        String
+  studentId       String
+  destination     String
+  reason          String
+  parentPhone     String?
+  outTimePlanned  DateTime
+  returnPlanned   DateTime
+  status          String    @default("PENDING") // PENDING | APPROVED | REJECTED | EXITED | RETURNED
+  wardenNote      String?
+  decidedById     String?
+  decidedAt       DateTime?
+  actualExitAt    DateTime?
+  exitMarkedById  String?
+  actualEntryAt   DateTime?
+  entryMarkedById String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  hostel        Hostel @relation(fields: [hostelId], references: [id], onDelete: Cascade)
+  student       User   @relation("OutpassStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  decidedBy     User?  @relation("OutpassWarden", fields: [decidedById], references: [id], onDelete: SetNull)
+  exitMarkedBy  User?  @relation("OutpassExitGuard", fields: [exitMarkedById], references: [id], onDelete: SetNull)
+  entryMarkedBy User?  @relation("OutpassEntryGuard", fields: [entryMarkedById], references: [id], onDelete: SetNull)
+
+  @@index([hostelId, status])
+  @@index([studentId, createdAt])
 }

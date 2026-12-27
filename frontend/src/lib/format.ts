@@ -33,12 +33,12 @@ export function humanize(text: string) {
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
-  SUPER_ADMIN: 'Super Admin',
-  HOSTEL_ADMIN: 'Warden / Admin',
-  SUPERVISOR: 'Supervisor',
-  TECHNICIAN: 'Technician',
-  RESIDENT: 'Resident',
-  SECURITY: 'Security / Desk',
+  SUPER_ADMIN: 'Warden',
+  HOSTEL_ADMIN: 'Warden',
+  SUPERVISOR: 'Warden',
+  TECHNICIAN: 'Staff',
+  RESIDENT: 'Student',
+  SECURITY: 'Main Gate',
 };
 
 export function priorityBadgeClass(priority: Priority | string) {

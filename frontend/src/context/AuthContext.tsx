@@ -170,12 +170,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (payload?.priority === 'EMERGENCY') {
           toast(`EMERGENCY: ${payload.ticketNumber ?? ''}`, payload.title, 'error');
         } else {
-          toast('New ticket received', payload?.title, 'info');
+          toast('New complaint received', payload?.title, 'info');
         }
       });
       s.on('ticket.updated', bump);
       s.on('ticket.assigned', bump);
       s.on('ticket.comment.created', bump);
+      s.on('outpass.updated', bump);
+      s.on('attendance.updated', bump);
       s.on('announcement.created', (payload: { title?: string }) => {
         bump();
         toast('New announcement', payload?.title, 'warning');

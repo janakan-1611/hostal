@@ -16,6 +16,7 @@ import announcementsRoutes from './routes/announcements';
 import dashboardRoutes from './routes/dashboard';
 import reportsRoutes from './routes/reports';
 import attendanceRoutes from './routes/attendance';
+import outpassesRoutes from './routes/outpasses';
 
 export function createApp() {
   const app = express();
@@ -77,6 +78,7 @@ export function createApp() {
   app.use('/api/v1/dashboard', dashboardRoutes);
   app.use('/api/v1/reports', reportsRoutes);
   app.use('/api/v1/attendance', attendanceRoutes);
+  app.use('/api/v1/outpasses', outpassesRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

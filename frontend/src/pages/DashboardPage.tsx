@@ -1,418 +1,183 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
-  AlertTriangle,
   ArrowRight,
-  Boxes,
-  CalendarClock,
-  CheckCircle2,
-  Clock,
-  Home,
-  Plus,
-  Star,
-  Ticket as TicketIcon,
-  Wrench,
+  Bell,
+  DoorOpen,
+  MessageSquareWarning,
+  ScanFace,
+  ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { formatDateTime, humanize, priorityBadgeClass, statusBadgeClass } from '../lib/format';
+import { formatDateTime } from '../lib/format';
 import { LoadingState } from '../components/ui';
 
-interface SummaryData {
-  kpis: {
-    totalTickets: number;
-    openCount: number;
-    overdueCount: number;
-    emergencyCount: number;
-    resolvedCount: number;
-    avgResolutionHours: number;
-    avgRating: number | null;
-    lowStockCount: number;
-    pendingPmTasks: number;
-    unreadNotifications: number;
-  };
-  emergencyList: {
-    id: string;
-    ticketNumber: string;
-    title: string;
-    status: string;
-    roomNumber: string | null;
-    createdAt: string;
-  }[];
-  byStatus: { name: string; value: number }[];
-  byPriority: { name: string; value: number }[];
-  byCategory: { name: string; value: number }[];
-  technicianWorkload: { name: string; count: number }[];
-  recentTickets: {
-    id: string;
-    ticketNumber: string;
-    title: string;
-    status: string;
-    priority: string;
-    category: string;
-    roomNumber: string | null;
-    createdAt: string;
-  }[];
-  emailConfigured: boolean;
-}
-
-const CHART_COLORS = ['#0d9488', '#6366f1', '#f59e0b', '#e11d48', '#0ea5e9', '#10b981', '#8b5cf6'];
-
 export default function DashboardPage() {
-  const { user, activeHostelId, liveRevision, refreshMe, toast } = useAuth();
-  const [data, setData] = useState<SummaryData | null>(null);
+  const { user, liveRevision, notifications } = useAuth();
+  const [outpassSummary, setOutpassSummary] = useState({ pending: 0, approved: 0, exited: 0, returned: 0 });
+  const [ticketCount, setTicketCount] = useState(0);
+  const [attStatus, setAttStatus] = useState<{ enrolled: boolean; todayRecord: { status: string; checkInAt: string | null } | null } | null>(null);
   const [loading, setLoading] = useState(true);
-  const navigate = useNavigate();
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    const qs = activeHostelId ? `?hostelId=${encodeURIComponent(activeHostelId)}` : '';
-    apiFetch<SummaryData>(`/dashboard/summary${qs}`)
-      .then((res) => {
-        if (active) setData(res);
+    Promise.all([
+      apiFetch<{ summary: typeof outpassSummary }>('/outpasses').catch(() => ({ summary: { pending: 0, approved: 0, exited: 0, returned: 0 } })),
+      apiFetch<{ kpis: { openCount: number } }>('/dashboard/summary').catch(() => ({ kpis: { openCount: 0 } })),
+      apiFetch<{ enrolled: boolean; todayRecord: { status: string; checkInAt: string | null } | null }>('/attendance/me/status').catch(() => null),
+    ])
+      .then(([op, dash, att]) => {
+        if (!active) return;
+        setOutpassSummary(op.summary);
+        setTicketCount(dash.kpis.openCount);
+        setAttStatus(att);
       })
-      .catch(() => {})
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [activeHostelId, liveRevision]);
+  }, [liveRevision]);
 
   if (!user) return null;
-  if (loading && !data) return <LoadingState label="Loading dashboard..." />;
-  if (!data) return null;
+  if (loading && !attStatus) return <LoadingState label="Loading your portal..." />;
 
-  const isResident = user.role === 'RESIDENT';
-  const isTech = user.role === 'TECHNICIAN';
-  const isTriage = ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR'].includes(user.role);
-  const alloc = user.residentProfile?.allocations?.[0];
+  const isWarden = user.role === 'HOSTEL_ADMIN' || user.role === 'SUPER_ADMIN';
+  const isGate = user.role === 'SECURITY';
+  const isStudent = user.role === 'RESIDENT';
 
-  async function toggleShiftAvailability() {
-    if (!user?.staffProfile) return;
-    const next = !user.staffProfile.isAvailable;
-    await apiFetch('/users/me/availability', {
-      method: 'PATCH',
-      body: JSON.stringify({ isAvailable: next }),
-    });
-    await refreshMe();
-    toast(next ? 'You are now on shift' : 'Marked as off shift', undefined, 'success');
-  }
+  const recentGateAlerts = notifications.filter((n) => n.type.startsWith('GATE') || n.type.startsWith('OUTPASS')).slice(0, 5);
 
   return (
     <div className="space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Welcome, {user.fullName.split(' ')[0]}
-          </h1>
-          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            {isResident
-              ? 'Track your maintenance requests and hostel notices in real time.'
-              : isTech
-              ? 'Your assigned jobs queue, preventive checklists, and live updates.'
-              : 'Live operational overview across tickets, SLA compliance, inventory and staff.'}
+      {/* Greeting Banner */}
+      <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-teal-900 to-teal-800 p-6 text-white shadow-sm sm:p-8">
+        <p className="text-xs font-semibold uppercase tracking-widest text-teal-200">
+          {isWarden ? 'Warden Dashboard' : isGate ? 'Main Gate Security Desk' : 'Student Portal'}
+        </p>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
+          Welcome, {user.fullName.split('(')[0].trim()}
+        </h1>
+        <p className="mt-1.5 max-w-xl text-sm text-teal-100/90">
+          {isWarden
+            ? 'Review student outpasses, monitor face-verified attendance, track gate exit/entry notifications, and resolve complaints.'
+            : isGate
+            ? 'Verify approved student outpasses and record exact Exit and Return Entry times — Warden is notified immediately.'
+            : 'Apply for outpasses, mark your hostel presence using live face verification, and raise room or hostel complaints.'}
+        </p>
+        {isStudent && user.residentProfile?.allocations?.[0] && (
+          <p className="mt-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold">
+            Room {user.residentProfile.allocations[0].room.number} • {user.residentProfile.allocations[0].room.building.name}
           </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {isTech && user.staffProfile && (
-            <button onClick={() => void toggleShiftAvailability()} className="btn-secondary">
-              <span
-                className={`h-2.5 w-2.5 rounded-full ${
-                  user.staffProfile.isAvailable ? 'bg-emerald-500' : 'bg-slate-400'
-                }`}
-              />
-              {user.staffProfile.isAvailable ? 'On Shift (Available)' : 'Off Shift'}
-            </button>
-          )}
-          {user.role !== 'SECURITY' && (
-            <button onClick={() => navigate('/tickets?new=1')} className="btn-primary">
-              <Plus className="h-4 w-4" />
-              {isResident ? 'Report an Issue' : 'Create Ticket'}
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
-      {/* Emergency Alert Banner */}
-      {data.emergencyList.length > 0 && (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 dark:border-rose-900/70 dark:bg-rose-950/40">
-          <div className="flex items-start gap-3">
-            <div className="rounded-xl bg-rose-600 p-2 text-white">
-              <AlertTriangle className="h-5 w-5" />
+      {/* Quick Action Grid */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Link to="/outpass" className="card group flex flex-col justify-between p-5 transition hover:border-teal-500 hover:shadow-md">
+          <div className="flex items-start justify-between">
+            <div className="rounded-2xl bg-teal-50 p-3 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+              <DoorOpen className="h-6 w-6" />
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-rose-900 dark:text-rose-200">
-                {data.emergencyList.length} Active Emergency{' '}
-                {data.emergencyList.length === 1 ? 'Request' : 'Requests'}
-              </p>
-              <div className="mt-2 space-y-1.5">
-                {data.emergencyList.map((t) => (
-                  <Link
-                    key={t.id}
-                    to={`/tickets/${t.id}`}
-                    className="flex items-center justify-between rounded-xl bg-white/80 px-3 py-2 text-xs font-medium text-rose-900 transition hover:bg-white dark:bg-slate-900/70 dark:text-rose-200"
-                  >
-                    <span className="truncate">
-                      <strong>{t.ticketNumber}</strong> — {t.title}
-                      {t.roomNumber ? ` (Room ${t.roomNumber})` : ''}
-                    </span>
-                    <ArrowRight className="ml-2 h-3.5 w-3.5 shrink-0" />
-                  </Link>
-                ))}
-              </div>
-            </div>
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">
+              {isWarden ? outpassSummary.pending : isGate ? outpassSummary.approved : outpassSummary.pending + outpassSummary.approved}
+            </span>
           </div>
-        </div>
-      )}
-
-      {/* Resident Room Info Card */}
-      {isResident && (
-        <div className="card flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
-              <Home className="h-6 w-6" />
-            </div>
+          <div className="mt-4 flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Your Allocation</p>
-              {alloc ? (
-                <p className="text-base font-bold text-slate-900 dark:text-white">
-                  {alloc.room.building.name} • Room {alloc.room.number}
-                  {alloc.bed ? ` • Bed ${alloc.bed.label}` : ''}
-                </p>
-              ) : (
-                <p className="text-sm font-medium text-slate-500">No active room allocated yet</p>
-              )}
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Resident ID: {user.residentProfile?.studentId ?? '—'} • Emergency: {user.hostel?.emergencyContact ?? 'Contact Warden'}
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {isWarden ? 'Pending Outpasses' : isGate ? 'Ready at Gate' : 'Outpass Requests'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {outpassSummary.exited} currently outside
               </p>
             </div>
+            <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-1 group-hover:text-teal-600" />
           </div>
-          <Link to="/announcements" className="btn-secondary text-xs">
-            View Hostel Notices
-          </Link>
-        </div>
-      )}
+        </Link>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <KpiCard
-          label={isTech ? 'My Open Jobs' : 'Open Requests'}
-          value={data.kpis.openCount}
-          sub={`${data.kpis.totalTickets} total`}
-          icon={<TicketIcon className="h-5 w-5 text-teal-600" />}
-          accent="bg-teal-50 dark:bg-teal-950/60"
-        />
-        <KpiCard
-          label="Overdue SLA"
-          value={data.kpis.overdueCount}
-          sub={data.kpis.overdueCount > 0 ? 'Needs attention' : 'On schedule'}
-          icon={<Clock className="h-5 w-5 text-amber-600" />}
-          accent="bg-amber-50 dark:bg-amber-950/60"
-          danger={data.kpis.overdueCount > 0}
-        />
-        <KpiCard
-          label="Avg Resolution"
-          value={`${data.kpis.avgResolutionHours}h`}
-          sub={`${data.kpis.resolvedCount} resolved`}
-          icon={<CheckCircle2 className="h-5 w-5 text-emerald-600" />}
-          accent="bg-emerald-50 dark:bg-emerald-950/60"
-        />
-        <KpiCard
-          label="Satisfaction"
-          value={data.kpis.avgRating ? `${data.kpis.avgRating} / 5` : '—'}
-          sub="Resident ratings"
-          icon={<Star className="h-5 w-5 text-indigo-600" />}
-          accent="bg-indigo-50 dark:bg-indigo-950/60"
-        />
+        <Link to="/attendance" className="card group flex flex-col justify-between p-5 transition hover:border-teal-500 hover:shadow-md">
+          <div className="flex items-start justify-between">
+            <div className="rounded-2xl bg-sky-50 p-3 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+              <ScanFace className="h-6 w-6" />
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+              {attStatus?.todayRecord?.checkInAt ? (
+                <><UserCheck className="h-3.5 w-3.5" /> Verified</>
+              ) : (
+                'Face Only'
+              )}
+            </span>
+          </div>
+          <div className="mt-4 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {isStudent ? 'Mark Face Attendance' : 'Student Attendance'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {attStatus?.todayRecord?.checkInAt
+                  ? `Status: ${attStatus.todayRecord.status}`
+                  : isStudent
+                  ? 'Verify face to mark presence'
+                  : 'Face-verified check-in logs'}
+              </p>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-1 group-hover:text-teal-600" />
+          </div>
+        </Link>
+
+        <Link to="/tickets" className="card group flex flex-col justify-between p-5 transition hover:border-teal-500 hover:shadow-md">
+          <div className="flex items-start justify-between">
+            <div className="rounded-2xl bg-amber-50 p-3 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+              <MessageSquareWarning className="h-6 w-6" />
+            </div>
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">{ticketCount}</span>
+          </div>
+          <div className="mt-4 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {isStudent ? 'Raise a Complaint' : 'Open Complaints'}
+              </p>
+              <p className="text-xs text-slate-500">Room & hostel premises issues</p>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-1 group-hover:text-teal-600" />
+          </div>
+        </Link>
       </div>
 
-      {/* Extra Operational Strip for Staff/Admin */}
-      {isTriage && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Link to="/inventory" className="card flex items-center justify-between p-4 transition hover:border-teal-500">
-            <div className="flex items-center gap-3">
-              <div className="rounded-xl bg-amber-50 p-2.5 text-amber-600 dark:bg-amber-950/50">
-                <Boxes className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold">Low Stock Alerts</p>
-                <p className="text-xs text-slate-500">Spare parts at or below minimum threshold</p>
-              </div>
-            </div>
-            <span className="text-2xl font-bold text-slate-900 dark:text-white">{data.kpis.lowStockCount}</span>
-          </Link>
-          <Link to="/preventive" className="card flex items-center justify-between p-4 transition hover:border-teal-500">
-            <div className="flex items-center gap-3">
-              <div className="rounded-xl bg-sky-50 p-2.5 text-sky-600 dark:bg-sky-950/50">
-                <CalendarClock className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold">Upcoming Preventive Tasks</p>
-                <p className="text-xs text-slate-500">Recurring inspections & safety checks</p>
-              </div>
-            </div>
-            <span className="text-2xl font-bold text-slate-900 dark:text-white">{data.kpis.pendingPmTasks}</span>
-          </Link>
-        </div>
-      )}
-
-      {/* Charts for Admin/Supervisor */}
-      {isTriage && data.kpis.totalTickets > 0 && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="card p-5">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Requests by Status</h2>
-            <div className="mt-3 h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={data.byStatus.map((s) => ({ ...s, name: humanize(s.name) }))}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={48}
-                    outerRadius={78}
-                    paddingAngle={3}
-                  >
-                    {data.byStatus.map((_, i) => (
-                      <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="card p-5">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">By Category</h2>
-            <div className="mt-3 h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.byCategory}>
-                  <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={45} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} width={28} />
-                  <Tooltip />
-                  <Bar dataKey="value" fill="#0d9488" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="card p-5">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Technician Active Workload</h2>
-            {data.technicianWorkload.length === 0 ? (
-              <div className="flex h-56 flex-col items-center justify-center text-xs text-slate-400">
-                <Wrench className="mb-2 h-6 w-6 opacity-50" />
-                No active assigned jobs
-              </div>
-            ) : (
-              <div className="mt-3 h-56">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.technicianWorkload} layout="vertical">
-                    <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" fill="#6366f1" radius={[0, 6, 6, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Recent Activity */}
+      {/* Live Gate Exit / Entry & Outpass Notifications */}
       <div className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            {isTech ? 'Recent Assigned Jobs' : 'Recent Maintenance Requests'}
+          <h2 className="flex items-center gap-2 text-sm font-bold">
+            <Bell className="h-4 w-4 text-teal-600" />
+            Recent Outpass & Gate Alerts
           </h2>
-          <Link to="/tickets" className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400">
-            View all →
+          <Link to="/outpass" className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400">
+            Open Outpass →
           </Link>
         </div>
-        {data.recentTickets.length === 0 ? (
-          <p className="px-5 py-10 text-center text-sm text-slate-500">No tickets yet.</p>
+        {recentGateAlerts.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-5 py-10 text-center text-xs text-slate-500">
+            <ShieldCheck className="mb-2 h-6 w-6 text-slate-300" />
+            No gate alerts yet. Exit and entry timestamps appear here in real time.
+          </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {data.recentTickets.map((t) => (
-              <Link
-                key={t.id}
-                to={`/tickets/${t.id}`}
-                className="flex flex-col gap-2 px-5 py-3.5 transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-slate-800/50"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400">
-                      {t.ticketNumber}
-                    </span>
-                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${priorityBadgeClass(t.priority)}`}>
-                      {t.priority}
-                    </span>
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadgeClass(t.status)}`}>
-                      {humanize(t.status)}
-                    </span>
-                  </div>
-                  <p className="mt-1 truncate text-sm font-medium text-slate-900 dark:text-slate-100">{t.title}</p>
+            {recentGateAlerts.map((n) => (
+              <div key={n.id} className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{n.body}</p>
                 </div>
-                <div className="shrink-0 text-xs text-slate-500 sm:text-right dark:text-slate-400">
-                  <p>
-                    {t.category}
-                    {t.roomNumber ? ` • Room ${t.roomNumber}` : ''}
-                  </p>
-                  <p className="mt-0.5">{formatDateTime(t.createdAt, user.hostel?.timezone)}</p>
-                </div>
-              </Link>
+                <span className="shrink-0 text-[11px] text-slate-400">{formatDateTime(n.createdAt)}</span>
+              </div>
             ))}
           </div>
         )}
       </div>
-
-      {!data.emailConfigured && isTriage && (
-        <p className="text-center text-xs text-slate-400">
-          SMTP email integration is currently disabled (set <code>SMTP_HOST</code>, <code>SMTP_USER</code>, and <code>SMTP_PASS</code> in <code>backend/.env</code> to enable email alerts). In-app & live Socket.IO notifications are active.
-        </p>
-      )}
-    </div>
-  );
-}
-
-function KpiCard({
-  label,
-  value,
-  sub,
-  icon,
-  accent,
-  danger,
-}: {
-  label: string;
-  value: string | number;
-  sub: string;
-  icon: React.ReactNode;
-  accent: string;
-  danger?: boolean;
-}) {
-  return (
-    <div className={`card p-4 sm:p-5 ${danger ? 'border-amber-300 dark:border-amber-800' : ''}`}>
-      <div className="flex items-start justify-between">
-        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{label}</p>
-        <div className={`rounded-xl p-2 ${accent}`}>{icon}</div>
-      </div>
-      <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">{value}</p>
-      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{sub}</p>
     </div>
   );
 }

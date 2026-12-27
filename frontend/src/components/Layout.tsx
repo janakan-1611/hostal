@@ -1,26 +1,19 @@
 import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  BarChart3,
   Bell,
-  Boxes,
   Building2,
-  CalendarClock,
+  DoorOpen,
   Download,
   LayoutDashboard,
   LogOut,
-  Megaphone,
   Menu,
+  MessageSquareWarning,
   Moon,
-  Plus,
   ScanFace,
   Settings,
-  ShieldCheck,
   Sun,
-  Ticket as TicketIcon,
-  Users,
   WifiOff,
-  Wrench,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -36,27 +29,17 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/tickets', label: 'Tickets', icon: TicketIcon },
+  { to: '/', label: 'Home', icon: LayoutDashboard },
+  { to: '/outpass', label: 'Outpass & Gate', icon: DoorOpen },
   { to: '/attendance', label: 'Attendance', icon: ScanFace },
-  { to: '/structure', label: 'Rooms & Hostels', icon: Building2, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'SECURITY'] },
-  { to: '/assets', label: 'Assets', icon: Wrench, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'TECHNICIAN'] },
-  { to: '/inventory', label: 'Inventory', icon: Boxes, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'TECHNICIAN'] },
-  { to: '/preventive', label: 'Preventive', icon: CalendarClock, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'TECHNICIAN'] },
-  { to: '/announcements', label: 'Notices', icon: Megaphone },
-  { to: '/users', label: 'People & Staff', icon: Users, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR'] },
-  { to: '/reports', label: 'Reports', icon: BarChart3, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR'] },
-  { to: '/audit', label: 'Audit Log', icon: ShieldCheck, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN'] },
-  { to: '/settings', label: 'Profile & Settings', icon: Settings },
+  { to: '/tickets', label: 'Complaints', icon: MessageSquareWarning },
+  { to: '/settings', label: 'Account & App', icon: Settings },
 ];
 
 export default function Layout() {
   const {
     user,
     logout,
-    hostels,
-    activeHostelId,
-    setActiveHostelId,
     notifications,
     unreadCount,
     refreshNotifications,
@@ -72,55 +55,35 @@ export default function Layout() {
   if (!user) return null;
 
   const visibleNav = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user.role));
-  const mobileBottomNav = visibleNav.slice(0, 4);
 
   async function markAllRead() {
     await apiFetch('/dashboard/notifications/read-all', { method: 'POST' });
     await refreshNotifications();
   }
 
-  async function openNotification(id: string, ticketId?: string | null) {
+  async function openNotification(id: string, type: string, ticketId?: string | null) {
     await apiFetch(`/dashboard/notifications/${id}/read`, { method: 'POST' });
     await refreshNotifications();
     setNotifOpen(false);
     if (ticketId) navigate(`/tickets/${ticketId}`);
+    else if (type.startsWith('OUTPASS') || type.startsWith('GATE')) navigate('/outpass');
   }
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 px-5 py-5">
+      <div className="flex items-center gap-3 px-5 py-6">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
-          <Wrench className="h-5 w-5" />
+          <Building2 className="h-5 w-5" />
         </div>
         <div className="min-w-0">
           <p className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-white">HostelCare</p>
-          <p className="truncate text-[11px] font-medium text-teal-700 dark:text-teal-400">
-            {ROLE_LABELS[user.role]}
+          <p className="truncate text-xs font-semibold text-teal-700 dark:text-teal-400">
+            {ROLE_LABELS[user.role]} Portal
           </p>
         </div>
       </div>
 
-      {user.role === 'SUPER_ADMIN' && hostels.length > 0 && (
-        <div className="px-4 pb-3">
-          <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Hostel Scope
-          </label>
-          <select
-            className="input py-2 text-xs"
-            value={activeHostelId}
-            onChange={(e) => setActiveHostelId(e.target.value)}
-          >
-            <option value="">All Hostels (Global)</option>
-            {hostels.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-2">
+      <nav className="flex-1 space-y-1.5 px-3 py-2">
         {visibleNav.map((item) => {
           const Icon = item.icon;
           return (
@@ -130,15 +93,15 @@ export default function Layout() {
               end={item.to === '/'}
               onClick={() => setDrawerOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
                   isActive
                     ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
                 }`
               }
             >
-              <Icon className="h-4.5 w-4.5 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <Icon className="h-5 w-5 shrink-0" />
+              <span>{item.label}</span>
             </NavLink>
           );
         })}
@@ -148,21 +111,19 @@ export default function Layout() {
         {installPrompt && (
           <button
             onClick={() => void installPrompt()}
-            className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500"
+            className="mb-2.5 flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 py-2.5 text-xs font-semibold text-white hover:bg-teal-800"
           >
             <Download className="h-4 w-4" />
-            Install Mobile App
+            Install on Phone
           </button>
         )}
         <div className="flex items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">
             {user.fullName.charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">{user.fullName}</p>
-            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-              {user.hostel?.code ?? 'GLOBAL'}
-            </p>
+            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{ROLE_LABELS[user.role]}</p>
           </div>
           <button
             onClick={() => void logout()}
@@ -206,13 +167,13 @@ export default function Layout() {
         {!online && (
           <div className="flex items-center justify-center gap-2 bg-amber-500 px-4 py-2 text-xs font-semibold text-white">
             <WifiOff className="h-4 w-4" />
-            You are offline. Showing cached shell only — live ticket changes require an active connection.
+            You are offline. Live updates require an internet connection.
           </div>
         )}
 
         {DEMO_MODE && (
-          <div className="no-print flex items-center justify-center gap-2 bg-teal-800 px-4 py-1.5 text-center text-[11px] font-medium text-teal-50">
-            Interactive Preview Mode (GitHub Pages) — Data is stored in your browser for demo testing. Connect a hosted backend for multi-device sync.
+          <div className="no-print flex items-center justify-center bg-teal-800 px-4 py-1 text-center text-[11px] font-medium text-teal-50">
+            HostelCare Live Preview — Changes saved in your browser for instant testing
           </div>
         )}
 
@@ -221,32 +182,22 @@ export default function Layout() {
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              aria-label="Open navigation menu"
+              aria-label="Open menu"
               className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                {user.hostel?.name ?? 'All Hostels — Global Console'}
+              <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                {user.hostel?.name ?? 'HostelCare Residence'}
               </p>
-              <p className="hidden text-xs text-slate-500 sm:block dark:text-slate-400">
-                Timezone: {user.hostel?.timezone ?? 'Asia/Kolkata'} • Demo environment clearly labelled
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Signed in as {ROLE_LABELS[user.role]}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {user.role !== 'SECURITY' && (
-              <button
-                onClick={() => navigate('/tickets?new=1')}
-                className="btn-primary hidden px-3.5 py-2 text-xs sm:inline-flex"
-              >
-                <Plus className="h-4 w-4" />
-                New Ticket
-              </button>
-            )}
-
             <button
               onClick={toggleDark}
               aria-label="Toggle theme"
@@ -288,7 +239,7 @@ export default function Layout() {
                         notifications.map((n) => (
                           <button
                             key={n.id}
-                            onClick={() => void openNotification(n.id, n.ticketId)}
+                            onClick={() => void openNotification(n.id, n.type, n.ticketId)}
                             className={`block w-full px-4 py-3 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
                               !n.isRead ? 'bg-teal-50/50 dark:bg-teal-950/20' : ''
                             }`}
@@ -304,17 +255,25 @@ export default function Layout() {
                 </>
               )}
             </div>
+
+            <button
+              onClick={() => void logout()}
+              aria-label="Sign out"
+              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-rose-50 hover:text-rose-600 lg:hidden dark:border-slate-700 dark:text-slate-300"
+            >
+              <LogOut className="h-4.5 w-4.5" />
+            </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-5 pb-24 sm:px-6 lg:pb-10">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 lg:pb-10">
           <Outlet />
         </main>
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 px-2 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
-        {mobileBottomNav.map((item) => {
+      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
+        {visibleNav.slice(0, 5).map((item) => {
           const Icon = item.icon;
           return (
             <NavLink
@@ -322,7 +281,7 @@ export default function Layout() {
               to={item.to}
               end={item.to === '/'}
               className={({ isActive }) =>
-                `flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-semibold ${
+                `flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[10px] font-semibold ${
                   isActive ? 'text-teal-700 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
                 }`
               }
@@ -332,13 +291,6 @@ export default function Layout() {
             </NavLink>
           );
         })}
-        <button
-          onClick={() => setDrawerOpen(true)}
-          className="flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400"
-        >
-          <Menu className="h-5 w-5" />
-          <span>More</span>
-        </button>
       </nav>
 
       <ToastStack />

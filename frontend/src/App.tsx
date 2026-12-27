@@ -18,6 +18,7 @@ import ReportsPage from './pages/ReportsPage';
 import AuditLogPage from './pages/AuditLogPage';
 import SettingsPage from './pages/SettingsPage';
 import AttendancePage from './pages/AttendancePage';
+import OutpassPage from './pages/OutpassPage';
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -43,6 +44,7 @@ function AppRoutes() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/outpass" element={<OutpassPage />} />
         <Route path="/tickets" element={<TicketsPage />} />
         <Route path="/tickets/:id" element={<TicketDetailPage />} />
         <Route path="/attendance" element={<AttendancePage />} />

@@ -211,10 +211,10 @@ export default function TicketsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {user?.role === 'TECHNICIAN' ? 'My Jobs' : user?.role === 'RESIDENT' ? 'My Requests' : 'Maintenance Tickets'}
+            {user?.role === 'RESIDENT' ? 'My Complaints' : 'Room & Hostel Complaints'}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            {total} {total === 1 ? 'ticket' : 'tickets'} matching your current scope
+            {total} {total === 1 ? 'complaint' : 'complaints'} — report room or hostel premises issues to the Warden
           </p>
         </div>
         {user?.role !== 'SECURITY' && (
