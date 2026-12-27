@@ -1,0 +1,18 @@
+{
+  "name": "HostelCare — Hostel Maintenance Management",
+  "short_name": "HostelCare",
+  "description": "Mobile-first hostel maintenance requests, work orders, inventory, preventive care and reporting.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
