@@ -1,0 +1,31 @@
+# Optional 1-click Render Blueprint for hosting the Express + PostgreSQL + Socket.IO backend.
+services:
+  - type: web
+    name: hostelcare-api
+    env: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm ci && npx prisma generate && npm run build
+    startCommand: npx prisma db push && node dist/server.js
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: hostelcare-db
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CORS_ORIGIN
+        sync: false
+
+databases:
+  - name: hostelcare-db
+    plan: free
+    databaseName: hostelcare
+    user: hostelcare

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { apiFetch, DEMO_MODE, setAccessToken, SOCKET_URL } from '../lib/api';
+import { apiFetch, setAccessToken, SOCKET_URL, SYNC_MODE } from '../lib/api';
+import { subscribeFirebaseRealtime } from '../lib/firebaseSync';
 import type { Hostel, NotificationItem, User } from '../types';
 
 export interface Toast {
@@ -150,11 +151,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshNotifications();
   }, [user, refreshHostels, refreshNotifications]);
 
-  // Authenticated Socket.IO connection
+  // Real-time cross-device updates (Firebase Firestore onSnapshot OR authenticated Socket.IO)
   useEffect(() => {
-    if (!user || DEMO_MODE) {
+    if (!user || SYNC_MODE === 'local') {
       setSocket(null);
       return;
+    }
+
+    if (SYNC_MODE === 'firebase') {
+      setSocket(null);
+      return subscribeFirebaseRealtime(
+        user,
+        () => {
+          setLiveRevision((r) => r + 1);
+          void refreshNotifications();
+        },
+        (notif) => {
+          toast(
+            notif.title,
+            notif.body,
+            notif.type.startsWith('GATE') ? 'success' : notif.type === 'OUTPASS_REJECTED' ? 'warning' : 'info'
+          );
+        }
+      );
     }
     let s: Socket | null = null;
     import('../lib/api').then(({ getAccessToken }) => {

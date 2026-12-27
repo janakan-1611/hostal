@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch, DEMO_MODE } from '../lib/api';
+import { apiFetch, SYNC_MODE } from '../lib/api';
 import { formatDateTime, ROLE_LABELS } from '../lib/format';
 import { ToastStack } from './ui';
 
@@ -171,9 +171,14 @@ export default function Layout() {
           </div>
         )}
 
-        {DEMO_MODE && (
-          <div className="no-print flex items-center justify-center bg-teal-800 px-4 py-1 text-center text-[11px] font-medium text-teal-50">
-            HostelCare Live Preview — Changes saved in your browser for instant testing
+        {SYNC_MODE === 'local' ? (
+          <div className="no-print flex items-center justify-center bg-amber-600 px-4 py-1 text-center text-[11px] font-medium text-white">
+            Single-Device Preview Mode — Changes stay on this device. Add Firebase keys (or VITE_API_URL) in Vercel to sync live across all phones.
+          </div>
+        ) : (
+          <div className="no-print flex items-center justify-center gap-1.5 bg-emerald-700 px-4 py-1 text-center text-[11px] font-medium text-emerald-50">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-300" />
+            Live Multi-Device Sync Active ({SYNC_MODE === 'firebase' ? 'Firebase Cloud' : 'Real-Time Server'})
           </div>
         )}
 

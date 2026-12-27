@@ -1,0 +1,769 @@
+rules_version = '2';
+
+// ===============================================================
+// HostelCare — Cloud Firestore Security Rules (Prototype)
+// ===============================================================
+//
+// IMPORTANT SECURITY REVIEW NOTES:
+//   1. This rules file is a hardened prototype and MUST be reviewed
+//      and tested against the Firestore Emulator before production launch.
+//   2. Bootstrap roles currently map configured Email/Password addresses
+//      ('warden@hostelcare.local' -> HOSTEL_ADMIN,
+//       'gate@hostelcare.local' -> SECURITY,
+//       'student@hostelcare.local' / others -> RESIDENT).
+//      Because Firebase cannot send verification emails to `.local` domains,
+//      `email_verified` is not required here. Before production launch:
+//        - Move roles to Firebase Auth Custom Claims via Admin SDK, OR
+//        - Require `request.auth.token.email_verified == true` and disable
+//          public signup for privileged email addresses.
+//   3. PII / Mixed Content Trade-off: `users/{uid}` holds email and phone
+//      and is readable by HOSTEL_ADMIN and SECURITY as required for hostel
+//      operations. Students can ONLY read their own profile. For stricter
+//      isolation, split private contact fields into a restricted collection.
+//   4. Biometric / Attendance Caveat: `matchScore` and `livenessPassed` are
+//      currently client-asserted. Move face descriptor matching and
+//      attendance verification to a trusted backend (Cloud Functions) for
+//      tamper-proof verification.
+//   5. CEL List/Date Limits: Firestore Rules cannot loop over every item in
+//      a list (`descriptor`, `comments`, `statusHistory`), and ISO string
+//      dates validate format only (not calendar validity). Prefer
+//      server timestamps (`FieldValue.serverTimestamp()`) and backend
+//      validation where stronger guarantees are required.
+//   6. Multi-hostel Note: Read rules currently assume a single-hostel
+//      deployment so Warden/Gate collection queries without a `hostelId`
+//      filter succeed. Add `resource.data.hostelId == userDoc().hostelId`
+//      to reads and queries before hosting multiple independent hostels.
+//
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - role: string (required, immutable, enum: 'HOSTEL_ADMIN' | 'RESIDENT' | 'SECURITY')
+//   - fullName: string (required, 2..100 chars)
+//   - email: string (required, immutable, valid email <= 254 chars, matches auth token email on create)
+//   - hostelId: string (required, immutable, 1..64 chars)
+//   - phone: string | null (optional, '' or valid phone 7..25 chars)
+//   - roomNumber: string | null (optional, immutable by self-update, 1..32 chars)
+//   - createdAt: timestamp | ISO string (required, immutable)
+//
+// Collection: outpasses/{outpassId}
+// Document ID: auto-generated ID
+// Fields:
+//   - passCode: string (required, immutable, 4..32 chars)
+//   - hostelId: string (required, immutable, 1..64 chars)
+//   - studentId: string (required, immutable, 1..128 chars, == auth.uid on create)
+//   - studentName: string (required, immutable, 2..100 chars)
+//   - destination: string (required, immutable, 2..200 chars)
+//   - reason: string (required, immutable, 2..500 chars)
+//   - parentPhone: string (required, immutable, valid phone 7..25 chars)
+//   - outTimePlanned: timestamp | ISO string (required, immutable)
+//   - returnPlanned: timestamp | ISO string (required, immutable, > outTimePlanned if both timestamps)
+//   - status: string (required, enum: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXITED' | 'RETURNED')
+//   - wardenNote: string | null (optional, 0..500 chars)
+//   - decidedById: string | null (optional, 1..128 chars)
+//   - decidedAt: timestamp | ISO string | null (optional)
+//   - actualExitAt: timestamp | ISO string | null (optional)
+//   - exitMarkedById: string | null (optional, 1..128 chars)
+//   - actualEntryAt: timestamp | ISO string | null (optional)
+//   - entryMarkedById: string | null (optional, 1..128 chars)
+//   - createdAt: timestamp | ISO string (required, immutable)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: faceProfiles/{userId}
+// Document ID: owner Firebase Auth UID
+// Fields:
+//   - userId: string (required, immutable, 1..128 chars, == document ID)
+//   - hostelId: string (required, immutable, 1..64 chars)
+//   - descriptor: list<number> (required, length 32..512, sampled entries in [-10, 10])
+//   - enrolledAt: timestamp | ISO string (required, immutable)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: attendance/{recordId}
+// Document ID: auto-generated or deterministic '{userId}_{date}'
+// Fields:
+//   - userId: string (required, immutable, 1..128 chars)
+//   - userName: string (required, immutable for resident updates, 2..100 chars)
+//   - userEmail: string (required, immutable, valid email <= 254 chars)
+//   - userRole: string (required, immutable, enum: 'HOSTEL_ADMIN' | 'RESIDENT' | 'SECURITY')
+//   - hostelId: string (required, immutable, 1..64 chars)
+//   - date: string (required, immutable, YYYY-MM-DD)
+//   - checkInAt: timestamp | ISO string | null (optional)
+//   - checkOutAt: timestamp | ISO string | null (optional)
+//   - status: string (required, enum: 'PRESENT' | 'LATE' | 'CHECKED_OUT' | 'ABSENT')
+//   - verificationMethod: string (required, enum: 'FACE_VERIFIED' | 'MANUAL_ADMIN')
+//   - matchScore: number | null (optional, 0..1; >= 0.78 required for resident FACE_VERIFIED)
+//   - livenessPassed: bool | null (optional; bool required for resident FACE_VERIFIED)
+//   - notes: string | null (optional, 0..500 chars)
+//   - verifiedByName: string | null (optional, 0..100 chars)
+//   - createdAt: timestamp | ISO string (required, immutable)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: tickets/{ticketId}
+// Document ID: auto-generated ID
+// Fields:
+//   - ticketNumber: string (required, immutable, 4..32 chars)
+//   - hostelId: string (required, immutable, 1..64 chars)
+//   - createdById: string (required, immutable, 1..128 chars)
+//   - createdByName: string (required, immutable, 2..100 chars)
+//   - roomNumber: string | null (required key, immutable, 1..32 chars when non-null)
+//   - category: string (required, immutable, 1..80 chars)
+//   - title: string (required, immutable, 3..200 chars)
+//   - description: string (required, immutable, 3..2000 chars)
+//   - priority: string (required, immutable, enum: 'EMERGENCY' | 'HIGH' | 'NORMAL' | 'LOW')
+//   - status: string (required, TicketStatus enum)
+//   - resolutionNotes: string | null (optional, 0..2000 chars)
+//   - comments: list<map> (required, max 100 entries; appended entry verified)
+//   - statusHistory: list<map> (required, max 100 entries; appended entry verified)
+//   - feedback: map | null (optional, { id?, rating: 1..5, comment?, createdAt? })
+//   - createdAt: timestamp | ISO string (required, immutable)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: notifications/{notifId}
+// Document ID: auto-generated ID
+// Fields:
+//   - userId: string | null (optional, recipient UID 1..128 chars)
+//   - targetRole: string | null (optional, 'HOSTEL_ADMIN' | 'RESIDENT' | 'SECURITY')
+//     (At least one of userId or targetRole must be non-null)
+//   - type: string (required, uppercase SNAKE_CASE workflow event code, 2..64 chars)
+//   - title: string (required, 2..160 chars)
+//   - body: string (required, 1..600 chars)
+//   - ticketId: string | null (optional, 1..128 chars)
+//   - isRead: bool (required, must be false on create; only mutable field for recipient)
+//   - createdAt: timestamp | ISO string (required, immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Role Helper Functions
+    // ===============================================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function hasUserDoc() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function role() {
+      return hasUserDoc() ? userDoc().role : null;
+    }
+
+    function isWarden() {
+      return signedIn() && role() == 'HOSTEL_ADMIN';
+    }
+
+    function isGate() {
+      return signedIn() && role() == 'SECURITY';
+    }
+
+    function isStudent() {
+      return signedIn() && role() == 'RESIDENT';
+    }
+
+    function tokenEmail() {
+      return signedIn() && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isValidRole(value) {
+      return value in ['HOSTEL_ADMIN', 'RESIDENT', 'SECURITY'];
+    }
+
+    // Bootstrap role mapping from authenticated Firebase Auth email.
+    // Prevents self-escalation to HOSTEL_ADMIN or SECURITY for any other email.
+    function isAllowedBootstrapRole(requestedRole) {
+      let email = tokenEmail();
+      return (email == 'warden@hostelcare.local' && requestedRole == 'HOSTEL_ADMIN') ||
+             (email == 'gate@hostelcare.local' && requestedRole == 'SECURITY') ||
+             (email == 'student@hostelcare.local' && requestedRole == 'RESIDENT') ||
+             (email != '' &&
+              email != 'warden@hostelcare.local' &&
+              email != 'gate@hostelcare.local' &&
+              requestedRole == 'RESIDENT');
+    }
+
+    // ===============================================================
+    // Generic Schema & Type Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNullableStringField(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidPhone(phone) {
+      return phone is string &&
+        phone.size() >= 7 &&
+        phone.size() <= 25 &&
+        phone.matches("^[0-9+()\\-\\s]+$");
+    }
+
+    function isValidDateOnly(dateStr) {
+      return dateStr is string &&
+        dateStr.size() == 10 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    function isValidTimestampOrIso(val) {
+      return val is timestamp ||
+        (val is string &&
+         val.size() >= 19 &&
+         val.size() <= 40 &&
+         val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$"));
+    }
+
+    function isValidNullableTimestampOrIsoField(data, field) {
+      return !(field in data) || data[field] == null || isValidTimestampOrIso(data[field]);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(data, ['role', 'fullName', 'email', 'hostelId', 'createdAt']) &&
+        hasOnlyAllowedFields(data, [
+          'role', 'fullName', 'email', 'hostelId', 'phone', 'roomNumber', 'createdAt'
+        ]) &&
+        isValidRole(data.role) &&
+        isValidString(data.fullName, 2, 100) &&
+        isValidEmail(data.email) &&
+        isValidString(data.hostelId, 1, 64) &&
+        (!( 'phone' in data) || data.phone == null || data.phone == '' || isValidPhone(data.phone)) &&
+        isValidNullableStringField(data, 'roomNumber', 1, 32) &&
+        isValidTimestampOrIso(data.createdAt);
+    }
+
+    function isValidOutpass(data) {
+      return hasRequiredFields(data, [
+          'passCode', 'hostelId', 'studentId', 'studentName', 'destination',
+          'reason', 'parentPhone', 'outTimePlanned', 'returnPlanned',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'passCode', 'hostelId', 'studentId', 'studentName', 'destination',
+          'reason', 'parentPhone', 'outTimePlanned', 'returnPlanned', 'status',
+          'wardenNote', 'decidedById', 'decidedAt', 'actualExitAt',
+          'exitMarkedById', 'actualEntryAt', 'entryMarkedById',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.passCode, 4, 32) &&
+        isValidString(data.hostelId, 1, 64) &&
+        isValidString(data.studentId, 1, 128) &&
+        isValidString(data.studentName, 2, 100) &&
+        isValidString(data.destination, 2, 200) &&
+        isValidString(data.reason, 2, 500) &&
+        isValidPhone(data.parentPhone) &&
+        isValidTimestampOrIso(data.outTimePlanned) &&
+        isValidTimestampOrIso(data.returnPlanned) &&
+        (!(data.outTimePlanned is timestamp && data.returnPlanned is timestamp) ||
+          data.returnPlanned > data.outTimePlanned) &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED', 'EXITED', 'RETURNED'] &&
+        isValidNullableStringField(data, 'wardenNote', 0, 500) &&
+        isValidNullableStringField(data, 'decidedById', 1, 128) &&
+        isValidNullableTimestampOrIsoField(data, 'decidedAt') &&
+        isValidNullableTimestampOrIsoField(data, 'actualExitAt') &&
+        isValidNullableStringField(data, 'exitMarkedById', 1, 128) &&
+        isValidNullableTimestampOrIsoField(data, 'actualEntryAt') &&
+        isValidNullableStringField(data, 'entryMarkedById', 1, 128) &&
+        isValidTimestampOrIso(data.createdAt) &&
+        isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidGateExitTransition() {
+      return resource.data.status == 'APPROVED' &&
+        request.resource.data.status == 'EXITED' &&
+        ('actualExitAt' in request.resource.data) &&
+        request.resource.data.actualExitAt != null &&
+        ('exitMarkedById' in request.resource.data) &&
+        request.resource.data.exitMarkedById == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'actualExitAt', 'exitMarkedById', 'updatedAt']);
+    }
+
+    function isValidGateEntryTransition() {
+      return resource.data.status == 'EXITED' &&
+        request.resource.data.status == 'RETURNED' &&
+        ('actualEntryAt' in request.resource.data) &&
+        request.resource.data.actualEntryAt != null &&
+        ('entryMarkedById' in request.resource.data) &&
+        request.resource.data.entryMarkedById == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'actualEntryAt', 'entryMarkedById', 'updatedAt']);
+    }
+
+    function isValidFaceDescriptor(desc) {
+      // CEL has no loops: enforce length bounds and sample multiple indices
+      // across the descriptor (NaN fails range comparisons).
+      return desc is list &&
+        desc.size() >= 32 &&
+        desc.size() <= 512 &&
+        desc[0] is number && desc[0] >= -10 && desc[0] <= 10 &&
+        desc[1] is number && desc[1] >= -10 && desc[1] <= 10 &&
+        desc[15] is number && desc[15] >= -10 && desc[15] <= 10 &&
+        desc[31] is number && desc[31] >= -10 && desc[31] <= 10 &&
+        desc[desc.size() - 1] is number &&
+        desc[desc.size() - 1] >= -10 &&
+        desc[desc.size() - 1] <= 10;
+    }
+
+    function isValidFaceProfile(data, docUserId) {
+      return hasRequiredFields(data, ['userId', 'hostelId', 'descriptor', 'enrolledAt', 'updatedAt']) &&
+        hasOnlyAllowedFields(data, ['userId', 'hostelId', 'descriptor', 'enrolledAt', 'updatedAt']) &&
+        isValidString(data.userId, 1, 128) &&
+        data.userId == docUserId &&
+        isValidString(data.hostelId, 1, 64) &&
+        isValidFaceDescriptor(data.descriptor) &&
+        isValidTimestampOrIso(data.enrolledAt) &&
+        isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidAttendance(data) {
+      return hasRequiredFields(data, [
+          'userId', 'userName', 'userEmail', 'userRole', 'hostelId',
+          'date', 'status', 'verificationMethod', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'userId', 'userName', 'userEmail', 'userRole', 'hostelId', 'date',
+          'checkInAt', 'checkOutAt', 'status', 'verificationMethod',
+          'matchScore', 'livenessPassed', 'notes', 'verifiedByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        isValidString(data.userName, 2, 100) &&
+        isValidEmail(data.userEmail) &&
+        isValidRole(data.userRole) &&
+        isValidString(data.hostelId, 1, 64) &&
+        isValidDateOnly(data.date) &&
+        isValidNullableTimestampOrIsoField(data, 'checkInAt') &&
+        isValidNullableTimestampOrIsoField(data, 'checkOutAt') &&
+        data.status in ['PRESENT', 'LATE', 'CHECKED_OUT', 'ABSENT'] &&
+        data.verificationMethod in ['FACE_VERIFIED', 'MANUAL_ADMIN'] &&
+        (!('matchScore' in data) || data.matchScore == null ||
+          (data.matchScore is number && data.matchScore >= 0.0 && data.matchScore <= 1.0)) &&
+        (!('livenessPassed' in data) || data.livenessPassed == null || data.livenessPassed is bool) &&
+        isValidNullableStringField(data, 'notes', 0, 500) &&
+        isValidNullableStringField(data, 'verifiedByName', 0, 100) &&
+        isValidTimestampOrIso(data.createdAt) &&
+        isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidTicketStatus(status) {
+      return status in [
+        'DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS',
+        'WAITING_FOR_PARTS', 'WAITING_FOR_RESIDENT', 'RESOLVED', 'CLOSED',
+        'REOPENED', 'REJECTED'
+      ];
+    }
+
+    function isValidFeedback(feedback) {
+      return feedback is map &&
+        feedback.keys().hasAll(['rating']) &&
+        feedback.keys().hasOnly(['id', 'rating', 'comment', 'createdAt']) &&
+        feedback.rating is number &&
+        feedback.rating >= 1 &&
+        feedback.rating <= 5 &&
+        isValidNullableStringField(feedback, 'id', 1, 64) &&
+        isValidNullableStringField(feedback, 'comment', 0, 1000) &&
+        isValidNullableTimestampOrIsoField(feedback, 'createdAt');
+    }
+
+    function isValidCommentEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['body']) &&
+        entry.keys().hasOnly(['id', 'body', 'isInternal', 'createdAt', 'author']) &&
+        isValidNullableStringField(entry, 'id', 1, 64) &&
+        isValidString(entry.body, 1, 2000) &&
+        (!('isInternal' in entry) || entry.isInternal is bool) &&
+        isValidNullableTimestampOrIsoField(entry, 'createdAt') &&
+        (!('author' in entry) || (
+          entry.author is map &&
+          entry.author.keys().hasAll(['id', 'fullName', 'role']) &&
+          entry.author.keys().hasOnly(['id', 'fullName', 'role']) &&
+          entry.author.id == request.auth.uid &&
+          isValidString(entry.author.fullName, 2, 100) &&
+          entry.author.role == role()
+        ));
+    }
+
+    function isValidStatusHistoryEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['toStatus']) &&
+        entry.keys().hasOnly(['id', 'fromStatus', 'toStatus', 'reason', 'createdAt', 'changedBy']) &&
+        isValidNullableStringField(entry, 'id', 1, 64) &&
+        (!('fromStatus' in entry) || entry.fromStatus == null || isValidTicketStatus(entry.fromStatus)) &&
+        isValidTicketStatus(entry.toStatus) &&
+        isValidNullableStringField(entry, 'reason', 0, 500) &&
+        isValidNullableTimestampOrIsoField(entry, 'createdAt') &&
+        (!('changedBy' in entry) || (
+          entry.changedBy is map &&
+          entry.changedBy.keys().hasAll(['id', 'fullName', 'role']) &&
+          entry.changedBy.keys().hasOnly(['id', 'fullName', 'role']) &&
+          entry.changedBy.id == request.auth.uid &&
+          isValidString(entry.changedBy.fullName, 2, 100) &&
+          entry.changedBy.role == role()
+        ));
+    }
+
+    function isValidWardenTicketTransition(fromStatus, toStatus) {
+      return (fromStatus == 'DRAFT' && toStatus in ['SUBMITTED', 'REJECTED']) ||
+        (fromStatus == 'SUBMITTED' && toStatus in ['UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_FOR_RESIDENT', 'REJECTED']) ||
+        (fromStatus == 'UNDER_REVIEW' && toStatus in ['ASSIGNED', 'IN_PROGRESS', 'WAITING_FOR_RESIDENT', 'REJECTED']) ||
+        (fromStatus == 'ASSIGNED' && toStatus in ['IN_PROGRESS', 'WAITING_FOR_PARTS', 'WAITING_FOR_RESIDENT', 'UNDER_REVIEW', 'REJECTED']) ||
+        (fromStatus == 'IN_PROGRESS' && toStatus in ['WAITING_FOR_PARTS', 'WAITING_FOR_RESIDENT', 'RESOLVED', 'ASSIGNED']) ||
+        (fromStatus == 'WAITING_FOR_PARTS' && toStatus in ['IN_PROGRESS', 'RESOLVED', 'ASSIGNED']) ||
+        (fromStatus == 'WAITING_FOR_RESIDENT' && toStatus in ['IN_PROGRESS', 'UNDER_REVIEW', 'RESOLVED', 'CLOSED', 'REJECTED']) ||
+        (fromStatus == 'RESOLVED' && toStatus in ['CLOSED', 'REOPENED', 'IN_PROGRESS']) ||
+        (fromStatus == 'CLOSED' && toStatus in ['REOPENED']) ||
+        (fromStatus == 'REOPENED' && toStatus in ['UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS', 'REJECTED']) ||
+        (fromStatus == 'REJECTED' && toStatus in ['UNDER_REVIEW', 'REOPENED']);
+    }
+
+    function isValidTicket(data) {
+      return hasRequiredFields(data, [
+          'ticketNumber', 'hostelId', 'createdById', 'createdByName',
+          'roomNumber', 'category', 'title', 'description', 'priority',
+          'status', 'comments', 'statusHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'ticketNumber', 'hostelId', 'createdById', 'createdByName',
+          'roomNumber', 'category', 'title', 'description', 'priority',
+          'status', 'resolutionNotes', 'comments', 'statusHistory',
+          'feedback', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.ticketNumber, 4, 32) &&
+        isValidString(data.hostelId, 1, 64) &&
+        isValidString(data.createdById, 1, 128) &&
+        isValidString(data.createdByName, 2, 100) &&
+        (data.roomNumber == null || isValidString(data.roomNumber, 1, 32)) &&
+        isValidString(data.category, 1, 80) &&
+        isValidString(data.title, 3, 200) &&
+        isValidString(data.description, 3, 2000) &&
+        data.priority in ['EMERGENCY', 'HIGH', 'NORMAL', 'LOW'] &&
+        isValidTicketStatus(data.status) &&
+        isValidNullableStringField(data, 'resolutionNotes', 0, 2000) &&
+        data.comments is list && data.comments.size() <= 100 &&
+        data.statusHistory is list && data.statusHistory.size() <= 100 &&
+        (!('feedback' in data) || data.feedback == null || isValidFeedback(data.feedback)) &&
+        isValidTimestampOrIso(data.createdAt) &&
+        isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isAppendedListValid(oldList, newList, maxDelta) {
+      return newList.size() >= oldList.size() &&
+        newList.size() <= oldList.size() + maxDelta &&
+        (oldList.size() == 0 || newList[0] == oldList[0]);
+    }
+
+    function isValidNotification(data) {
+      let hasUserTarget = ('userId' in data) && data.userId is string && data.userId.size() > 0;
+      let hasRoleTarget = ('targetRole' in data) && isValidRole(data.targetRole);
+      return hasRequiredFields(data, ['type', 'title', 'body', 'isRead', 'createdAt']) &&
+        hasOnlyAllowedFields(data, [
+          'userId', 'targetRole', 'type', 'title', 'body', 'ticketId', 'isRead', 'createdAt'
+        ]) &&
+        isValidNullableStringField(data, 'userId', 1, 128) &&
+        (!('targetRole' in data) || data.targetRole == null || isValidRole(data.targetRole)) &&
+        (hasUserTarget || hasRoleTarget) &&
+        isValidString(data.type, 2, 64) &&
+        data.type.matches("^[A-Z][A-Z0-9_]{1,63}$") &&
+        isValidString(data.title, 2, 160) &&
+        isValidString(data.body, 1, 600) &&
+        isValidNullableStringField(data, 'ticketId', 1, 128) &&
+        data.isRead is bool &&
+        isValidTimestampOrIso(data.createdAt);
+    }
+
+    function isNotificationRecipient() {
+      return signedIn() && (
+        (('userId' in resource.data) && resource.data.userId == request.auth.uid) ||
+        (('targetRole' in resource.data) && hasUserDoc() && resource.data.targetRole == role())
+      );
+    }
+
+    function canCreateNotificationForWorkflow(data) {
+      let hasUserTarget = ('userId' in data) && data.userId is string && data.userId.size() > 0;
+      let hasRoleTarget = ('targetRole' in data) && isValidRole(data.targetRole);
+      let userTargetOkForStudent = !hasUserTarget || (
+        exists(/databases/$(database)/documents/users/$(data.userId)) &&
+        get(/databases/$(database)/documents/users/$(data.userId)).data.role == 'HOSTEL_ADMIN'
+      );
+      let roleTargetOkForStudent = !hasRoleTarget || data.targetRole == 'HOSTEL_ADMIN';
+      let userTargetOkForGate = !hasUserTarget || (
+        exists(/databases/$(database)/documents/users/$(data.userId)) &&
+        get(/databases/$(database)/documents/users/$(data.userId)).data.role in ['HOSTEL_ADMIN', 'RESIDENT']
+      );
+      let roleTargetOkForGate = !hasRoleTarget || data.targetRole == 'HOSTEL_ADMIN';
+      return data.isRead == false && (hasUserTarget || hasRoleTarget) && (
+        isWarden() ||
+        (isStudent() && userTargetOkForStudent && roleTargetOkForStudent) ||
+        (isGate() && userTargetOkForGate && roleTargetOkForGate)
+      );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User Profiles
+    // - Owner can read own profile; Warden & Main Gate can read profiles.
+    // - Owner creates own doc ONLY with allowed bootstrap email->role mapping.
+    // - Role, email, hostelId, roomNumber, and createdAt cannot be altered by clients.
+    // - Users can update only their own fullName and phone.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isWarden() || isGate();
+
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        isAllowedBootstrapRole(request.resource.data.role) &&
+        request.resource.data.email.lower() == tokenEmail();
+
+      allow update: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['role', 'email', 'hostelId', 'roomNumber', 'createdAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'phone']);
+
+      allow delete: if false;
+    }
+
+    // 2. Student Outpasses
+    // - Warden reads all; Student reads own; Main Gate reads APPROVED/EXITED/RETURNED.
+    // - Student creates own PENDING outpass without decision/gate fields.
+    // - Warden approves/rejects PENDING outpasses or logs gate exit/entry.
+    // - Main Gate ONLY transitions APPROVED->EXITED or EXITED->RETURNED.
+    match /outpasses/{outpassId} {
+      allow read: if isWarden() ||
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isGate() && resource.data.status in ['APPROVED', 'EXITED', 'RETURNED']);
+
+      allow create: if isStudent() &&
+        isValidOutpass(request.resource.data) &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.hostelId == userDoc().hostelId &&
+        request.resource.data.status == 'PENDING' &&
+        (!('wardenNote' in request.resource.data) || request.resource.data.wardenNote == null) &&
+        (!('decidedById' in request.resource.data) || request.resource.data.decidedById == null) &&
+        (!('decidedAt' in request.resource.data) || request.resource.data.decidedAt == null) &&
+        (!('actualExitAt' in request.resource.data) || request.resource.data.actualExitAt == null) &&
+        (!('exitMarkedById' in request.resource.data) || request.resource.data.exitMarkedById == null) &&
+        (!('actualEntryAt' in request.resource.data) || request.resource.data.actualEntryAt == null) &&
+        (!('entryMarkedById' in request.resource.data) || request.resource.data.entryMarkedById == null);
+
+      allow update: if isValidOutpass(request.resource.data) &&
+        areImmutableFieldsUnchanged([
+          'passCode', 'hostelId', 'studentId', 'studentName', 'destination',
+          'reason', 'parentPhone', 'outTimePlanned', 'returnPlanned', 'createdAt'
+        ]) && (
+          (isWarden() && (
+            (resource.data.status == 'PENDING' &&
+             request.resource.data.status in ['APPROVED', 'REJECTED'] &&
+             ('decidedById' in request.resource.data) &&
+             request.resource.data.decidedById == request.auth.uid &&
+             ('decidedAt' in request.resource.data) &&
+             request.resource.data.decidedAt != null &&
+             request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'wardenNote', 'decidedById', 'decidedAt', 'updatedAt'])) ||
+            isValidGateExitTransition() ||
+            isValidGateEntryTransition()
+          )) ||
+          (isGate() && (isValidGateExitTransition() || isValidGateEntryTransition()))
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. Biometric Face Profiles (Strictly Private)
+    // - Only owner or Warden can read, create, update, or delete.
+    // - Main Gate and other students have zero access.
+    match /faceProfiles/{userId} {
+      allow read: if isOwner(userId) || isWarden();
+
+      allow create: if (isOwner(userId) || isWarden()) &&
+        isValidFaceProfile(request.resource.data, userId) &&
+        (isWarden() || request.resource.data.hostelId == userDoc().hostelId);
+
+      allow update: if (isOwner(userId) || isWarden()) &&
+        isValidFaceProfile(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['userId', 'hostelId', 'enrolledAt']);
+
+      allow delete: if isOwner(userId) || isWarden();
+    }
+
+    // 4. Attendance Records
+    // - Student reads own; Warden & Main Gate read all.
+    // - Student creates/updates own record ONLY with FACE_VERIFIED and matchScore >= 0.78.
+    // - Warden creates/updates manual overrides with MANUAL_ADMIN.
+    match /attendance/{recordId} {
+      allow read: if (signedIn() && resource.data.userId == request.auth.uid) ||
+        isWarden() ||
+        isGate();
+
+      allow create: if isValidAttendance(request.resource.data) && (
+        (isStudent() &&
+         request.resource.data.userId == request.auth.uid &&
+         request.resource.data.userRole == 'RESIDENT' &&
+         request.resource.data.hostelId == userDoc().hostelId &&
+         request.resource.data.verificationMethod == 'FACE_VERIFIED' &&
+         request.resource.data.matchScore is number &&
+         request.resource.data.matchScore >= 0.78 &&
+         request.resource.data.livenessPassed is bool &&
+         request.resource.data.status in ['PRESENT', 'LATE'] &&
+         ('checkInAt' in request.resource.data) &&
+         request.resource.data.checkInAt != null &&
+         (!('checkOutAt' in request.resource.data) || request.resource.data.checkOutAt == null)) ||
+        (isWarden() &&
+         request.resource.data.verificationMethod == 'MANUAL_ADMIN')
+      );
+
+      allow update: if isValidAttendance(request.resource.data) &&
+        areImmutableFieldsUnchanged([
+          'userId', 'userEmail', 'userRole', 'hostelId', 'date', 'createdAt'
+        ]) && (
+          (isStudent() &&
+           resource.data.userId == request.auth.uid &&
+           resource.data.status in ['PRESENT', 'LATE'] &&
+           request.resource.data.status == 'CHECKED_OUT' &&
+           request.resource.data.verificationMethod == 'FACE_VERIFIED' &&
+           request.resource.data.matchScore is number &&
+           request.resource.data.matchScore >= 0.78 &&
+           request.resource.data.livenessPassed is bool &&
+           ('checkOutAt' in request.resource.data) &&
+           request.resource.data.checkOutAt != null &&
+           request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['checkOutAt', 'status', 'verificationMethod', 'matchScore', 'livenessPassed', 'updatedAt'])) ||
+          (isWarden() &&
+           request.resource.data.verificationMethod == 'MANUAL_ADMIN' &&
+           request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['checkInAt', 'checkOutAt', 'status', 'verificationMethod', 'notes', 'verifiedByName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // 5. Complaints / Maintenance Tickets
+    // - Student reads own; Warden & Main Gate read all.
+    // - Student creates SUBMITTED ticket; can add comment, feedback/close, or reopen own ticket.
+    // - Warden updates status (per workflow), resolutionNotes, comments, and statusHistory.
+    match /tickets/{ticketId} {
+      allow read: if (signedIn() && resource.data.createdById == request.auth.uid) ||
+        isWarden() ||
+        isGate();
+
+      allow create: if isStudent() &&
+        isValidTicket(request.resource.data) &&
+        request.resource.data.createdById == request.auth.uid &&
+        request.resource.data.hostelId == userDoc().hostelId &&
+        request.resource.data.status == 'SUBMITTED' &&
+        (!('resolutionNotes' in request.resource.data) || request.resource.data.resolutionNotes == null) &&
+        (!('feedback' in request.resource.data) || request.resource.data.feedback == null) &&
+        request.resource.data.comments.size() == 0 &&
+        (request.resource.data.statusHistory.size() == 0 ||
+          (request.resource.data.statusHistory.size() == 1 &&
+           isValidStatusHistoryEntry(request.resource.data.statusHistory[0])));
+
+      allow update: if isValidTicket(request.resource.data) &&
+        areImmutableFieldsUnchanged([
+          'ticketNumber', 'hostelId', 'createdById', 'createdByName',
+          'roomNumber', 'category', 'title', 'description', 'priority', 'createdAt'
+        ]) && (
+          (isStudent() && resource.data.createdById == request.auth.uid && (
+            // Add comment only
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comments', 'updatedAt']) &&
+             request.resource.data.comments.size() == resource.data.comments.size() + 1 &&
+             (resource.data.comments.size() == 0 || request.resource.data.comments[0] == resource.data.comments[0]) &&
+             isValidCommentEntry(request.resource.data.comments[request.resource.data.comments.size() - 1])) ||
+            // Submit feedback (optionally closing a RESOLVED ticket)
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['feedback', 'status', 'statusHistory', 'updatedAt']) &&
+             ('feedback' in request.resource.data) &&
+             request.resource.data.feedback != null &&
+             resource.data.status in ['RESOLVED', 'CLOSED'] &&
+             request.resource.data.status == 'CLOSED' &&
+             isAppendedListValid(resource.data.statusHistory, request.resource.data.statusHistory, 1) &&
+             (request.resource.data.statusHistory.size() == resource.data.statusHistory.size() ||
+               isValidStatusHistoryEntry(request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 1]))) ||
+            // Reopen resolved, closed, or rejected ticket
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusHistory', 'updatedAt']) &&
+             resource.data.status in ['RESOLVED', 'CLOSED', 'REJECTED'] &&
+             request.resource.data.status == 'REOPENED' &&
+             request.resource.data.statusHistory.size() == resource.data.statusHistory.size() + 1 &&
+             (resource.data.statusHistory.size() == 0 || request.resource.data.statusHistory[0] == resource.data.statusHistory[0]) &&
+             isValidStatusHistoryEntry(request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 1]))
+          )) ||
+          (isWarden() &&
+           request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'resolutionNotes', 'comments', 'statusHistory', 'updatedAt']) &&
+           (request.resource.data.status == resource.data.status ||
+             isValidWardenTicketTransition(resource.data.status, request.resource.data.status)) &&
+           isAppendedListValid(resource.data.comments, request.resource.data.comments, 1) &&
+           (request.resource.data.comments.size() == resource.data.comments.size() ||
+             isValidCommentEntry(request.resource.data.comments[request.resource.data.comments.size() - 1])) &&
+           isAppendedListValid(resource.data.statusHistory, request.resource.data.statusHistory, 1) &&
+           (request.resource.data.statusHistory.size() == resource.data.statusHistory.size() ||
+             isValidStatusHistoryEntry(request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 1])))
+        );
+
+      allow delete: if false;
+    }
+
+    // 6. Workflow Notifications
+    // - Recipient reads notifications matching their uid or targetRole.
+    // - Signed-in users create unread notifications for permitted workflow recipients.
+    // - Recipient can update isRead only.
+    match /notifications/{notifId} {
+      allow read: if isNotificationRecipient();
+
+      allow create: if signedIn() &&
+        isValidNotification(request.resource.data) &&
+        canCreateNotificationForWorkflow(request.resource.data);
+
+      allow update: if isNotificationRecipient() &&
+        isValidNotification(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+
+      allow delete: if false;
+    }
+
+    // Default deny everything else (including any unspecified subcollections)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

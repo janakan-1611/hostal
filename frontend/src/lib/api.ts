@@ -1,6 +1,12 @@
 import { demoExportCsv, demoRequest } from './demoAdapter';
+import { FIREBASE_ENABLED, firebaseExportCsv, firebaseRequest } from './firebaseSync';
 
-export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
+export const SYNC_MODE: 'firebase' | 'backend' | 'local' = FIREBASE_ENABLED
+  ? 'firebase'
+  : import.meta.env.VITE_DEMO_MODE === 'true'
+  ? 'local'
+  : 'backend';
+export const DEMO_MODE = SYNC_MODE === 'local';
 export const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 
@@ -55,7 +61,10 @@ export async function apiFetch<T = unknown>(
   options: RequestInit = {},
   retry = true
 ): Promise<T> {
-  if (DEMO_MODE) {
+  if (SYNC_MODE === 'firebase') {
+    return firebaseRequest<T>(path, options);
+  }
+  if (SYNC_MODE === 'local') {
     return demoRequest<T>(path, options);
   }
   const headers = new Headers(options.headers);
@@ -108,8 +117,8 @@ export async function fetchAuthorizedBlobUrl(path: string): Promise<string> {
 }
 
 export async function downloadCsv(path: string, filename: string) {
-  if (DEMO_MODE) {
-    const csv = demoExportCsv(path);
+  if (SYNC_MODE === 'firebase' || SYNC_MODE === 'local') {
+    const csv = SYNC_MODE === 'firebase' ? await firebaseExportCsv(path) : demoExportCsv(path);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
