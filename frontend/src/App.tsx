@@ -1,5 +1,6 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { DEMO_MODE } from './lib/api';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import { LoadingState } from './components/ui';
@@ -16,6 +17,7 @@ import UsersPage from './pages/UsersPage';
 import ReportsPage from './pages/ReportsPage';
 import AuditLogPage from './pages/AuditLogPage';
 import SettingsPage from './pages/SettingsPage';
+import AttendancePage from './pages/AttendancePage';
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -43,6 +45,7 @@ function AppRoutes() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/tickets" element={<TicketsPage />} />
         <Route path="/tickets/:id" element={<TicketDetailPage />} />
+        <Route path="/attendance" element={<AttendancePage />} />
         <Route path="/structure" element={<StructurePage />} />
         <Route path="/assets" element={<AssetsPage />} />
         <Route path="/inventory" element={<InventoryPage />} />
@@ -59,11 +62,12 @@ function AppRoutes() {
 }
 
 export default function App() {
+  const Router = DEMO_MODE ? HashRouter : BrowserRouter;
   return (
-    <BrowserRouter>
+    <Router>
       <AuthProvider>
         <AppRoutes />
       </AuthProvider>
-    </BrowserRouter>
+    </Router>
   );
 }

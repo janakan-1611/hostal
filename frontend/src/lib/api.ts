@@ -1,3 +1,6 @@
+import { demoExportCsv, demoRequest } from './demoAdapter';
+
+export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 export const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 
@@ -52,6 +55,9 @@ export async function apiFetch<T = unknown>(
   options: RequestInit = {},
   retry = true
 ): Promise<T> {
+  if (DEMO_MODE) {
+    return demoRequest<T>(path, options);
+  }
   const headers = new Headers(options.headers);
   if (accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`);
@@ -102,6 +108,17 @@ export async function fetchAuthorizedBlobUrl(path: string): Promise<string> {
 }
 
 export async function downloadCsv(path: string, filename: string) {
+  if (DEMO_MODE) {
+    const csv = demoExportCsv(path);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
   const headers = new Headers();
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   const res = await fetch(`${API_BASE}${path}`, { headers, credentials: 'include' });

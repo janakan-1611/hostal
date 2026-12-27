@@ -252,4 +252,63 @@ describe('HostelCare Security, RBAC, Tenant Isolation & Lifecycle Tests', () => 
     expect(nums).toContain('HC-NORTH-');
     expect(nums).toContain('HC-SOUTH-');
   });
+
+  it('Attendance face verification: enroll -> reject mismatch -> verify check-in -> verify check-out -> CSV', async () => {
+    // Deterministic 128-dim unit descriptor
+    const enrolled = Array.from({ length: 128 }, (_, i) => (i % 2 === 0 ? 0.1 : -0.05));
+    const opposite = Array.from({ length: 128 }, (_, i) => (i % 2 === 0 ? -0.1 : 0.05));
+
+    // Delete any prior test face/record if re-running tests locally
+    await request(app)
+      .delete(`/api/v1/attendance/face/${tech1Id}`)
+      .set('Authorization', `Bearer ${tech1Token}`);
+
+    const enrollRes = await request(app)
+      .post('/api/v1/attendance/enroll')
+      .set('Authorization', `Bearer ${tech1Token}`)
+      .send({ descriptor: enrolled, consentAccepted: true });
+    expect(enrollRes.status).toBe(201);
+
+    // Mismatched face must be rejected with 401
+    const mismatchRes = await request(app)
+      .post('/api/v1/attendance/verify')
+      .set('Authorization', `Bearer ${tech1Token}`)
+      .send({ action: 'CHECK_IN', descriptor: opposite, livenessPassed: true });
+    expect(mismatchRes.status).toBe(401);
+
+    // Matching face succeeds (check-in or already checked-in if re-run same day)
+    const statusBefore = await request(app)
+      .get('/api/v1/attendance/me/status')
+      .set('Authorization', `Bearer ${tech1Token}`);
+    expect(statusBefore.body.enrolled).toBe(true);
+
+    if (!statusBefore.body.todayRecord?.checkInAt) {
+      const checkInRes = await request(app)
+        .post('/api/v1/attendance/verify')
+        .set('Authorization', `Bearer ${tech1Token}`)
+        .send({ action: 'CHECK_IN', descriptor: enrolled, livenessPassed: true });
+      expect(checkInRes.status).toBe(200);
+      expect(checkInRes.body.verified).toBe(true);
+      expect(checkInRes.body.matchPercent).toBeGreaterThanOrEqual(78);
+
+      const checkOutRes = await request(app)
+        .post('/api/v1/attendance/verify')
+        .set('Authorization', `Bearer ${tech1Token}`)
+        .send({ action: 'CHECK_OUT', descriptor: enrolled, livenessPassed: true });
+      expect(checkOutRes.status).toBe(200);
+      expect(checkOutRes.body.record.status).toBe('CHECKED_OUT');
+    }
+
+    // Hostel A admin sees attendance CSV; Resident cannot export
+    const csvRes = await request(app)
+      .get('/api/v1/attendance/export.csv')
+      .set('Authorization', `Bearer ${adminAToken}`);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.text).toContain('Match %');
+
+    const resDenied = await request(app)
+      .get('/api/v1/attendance/export.csv')
+      .set('Authorization', `Bearer ${resident1Token}`);
+    expect(resDenied.status).toBe(403);
+  });
 });

@@ -13,6 +13,7 @@ import {
   Menu,
   Moon,
   Plus,
+  ScanFace,
   Settings,
   ShieldCheck,
   Sun,
@@ -23,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../lib/api';
+import { apiFetch, DEMO_MODE } from '../lib/api';
 import { formatDateTime, ROLE_LABELS } from '../lib/format';
 import { ToastStack } from './ui';
 
@@ -37,6 +38,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/tickets', label: 'Tickets', icon: TicketIcon },
+  { to: '/attendance', label: 'Attendance', icon: ScanFace },
   { to: '/structure', label: 'Rooms & Hostels', icon: Building2, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'SECURITY'] },
   { to: '/assets', label: 'Assets', icon: Wrench, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'TECHNICIAN'] },
   { to: '/inventory', label: 'Inventory', icon: Boxes, roles: ['SUPER_ADMIN', 'HOSTEL_ADMIN', 'SUPERVISOR', 'TECHNICIAN'] },
@@ -205,6 +207,12 @@ export default function Layout() {
           <div className="flex items-center justify-center gap-2 bg-amber-500 px-4 py-2 text-xs font-semibold text-white">
             <WifiOff className="h-4 w-4" />
             You are offline. Showing cached shell only — live ticket changes require an active connection.
+          </div>
+        )}
+
+        {DEMO_MODE && (
+          <div className="no-print flex items-center justify-center gap-2 bg-teal-800 px-4 py-1.5 text-center text-[11px] font-medium text-teal-50">
+            Interactive Preview Mode (GitHub Pages) — Data is stored in your browser for demo testing. Connect a hosted backend for multi-device sync.
           </div>
         )}
 

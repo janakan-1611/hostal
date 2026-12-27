@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { apiFetch, setAccessToken, SOCKET_URL } from '../lib/api';
+import { apiFetch, DEMO_MODE, setAccessToken, SOCKET_URL } from '../lib/api';
 import type { Hostel, NotificationItem, User } from '../types';
 
 export interface Toast {
@@ -152,7 +152,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Authenticated Socket.IO connection
   useEffect(() => {
-    if (!user) {
+    if (!user || DEMO_MODE) {
       setSocket(null);
       return;
     }

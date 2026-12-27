@@ -11,6 +11,11 @@ A full-stack, mobile-first, multi-tenant **Hostel Maintenance Management Web App
 - **File Uploads**: Non-public local storage outside web root with MIME allowlist, magic-byte validation, random UUID filenames, and authorized download endpoint (`GET /api/v1/tickets/:id/attachments/:attachmentId`).
 - **Tests**: Vitest + Supertest covering auth, RBAC, IDOR prevention, cross-hostel tenant isolation, internal-note privacy, full ticket lifecycle, atomic inventory deduction, upload validation, and scoped CSV exports.
 
+## Live Website (GitHub Pages)
+Push to `main` automatically deploys an interactive web preview via [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml). In GitHub **Settings → Pages → Build and deployment → Source**, choose **GitHub Actions**.
+- When hosted on GitHub Pages (static hosting without a server), the app runs in **Interactive Preview Mode** stored in your browser so every screen, ticket workflow, and **Attendance with Face Verification** works immediately.
+- For full multi-phone real-time sync with the Express + Prisma + PostgreSQL database, deploy the backend using [DEPLOYMENT.md](./DEPLOYMENT.md).
+
 ## Quick Start (Windows PowerShell)
 
 ```powershell
@@ -65,6 +70,7 @@ npm.cmd run build
 - **Preventive Maintenance**: Recurring schedules (`DAILY`/`WEEKLY`/`MONTHLY`/`QUARTERLY`/`YEARLY`) with checklists; completing a task automatically creates the next due occurrence.
 - **Announcements & Realtime**: Audience-targeted notices (`ALL`, `BUILDING`, `FLOOR`, `ROOM`) plus authenticated Socket.IO updates scoped to authorized rooms.
 - **Reports & Audit Log**: Role- and hostel-scoped ticket analytics, printable view, CSV export with formula-injection protection, and searchable audit trail.
+- **Attendance with Face Verification**: Live webcam enrollment (2-frame averaged 128-dim perceptual descriptor), 2-step motion liveness check, server-side cosine similarity verification (`>= 78%`), check-in/check-out tracking, late arrival detection, admin manual overrides (audit-logged), CSV export, privacy control to delete enrolled face templates, and photo-upload fallback.
 - **Mobile-First PWA**: Responsive sidebar/bottom navigation, light/dark mode, offline banner, web app manifest, service worker, and install instructions.
 
 ## Production Deployment

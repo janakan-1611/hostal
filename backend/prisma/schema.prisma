@@ -39,6 +39,8 @@ model Hostel {
   feedbacks        Feedback[]
   auditLogs        AuditLog[]
   settings         SystemSetting[]
+  faceProfiles     FaceProfile[]
+  attendanceRecords AttendanceRecord[]
 }
 
 model User {
@@ -81,6 +83,9 @@ model User {
   auditLogs               AuditLog[]
   serviceRecords          AssetServiceRecord[]
   updatedSettings         SystemSetting[]
+  faceProfile             FaceProfile?
+  attendanceRecords       AttendanceRecord[]
+  attendanceVerified      AttendanceRecord[]      @relation("AttendanceVerifier")
 
   @@index([hostelId, role])
   @@index([email])
@@ -657,4 +662,46 @@ model SystemSetting {
   updatedBy User?   @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@unique([hostelId, key])
+}
+
+model FaceProfile {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  hostelId        String?
+  descriptorJson  String
+  samplePhotoName String?
+  isActive        Boolean  @default(true)
+  enrolledAt      DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hostel Hostel? @relation(fields: [hostelId], references: [id], onDelete: SetNull)
+
+  @@index([hostelId])
+}
+
+model AttendanceRecord {
+  id                 String    @id @default(uuid())
+  hostelId           String?
+  userId             String
+  date               String // YYYY-MM-DD in hostel timezone
+  checkInAt          DateTime?
+  checkOutAt         DateTime?
+  status             String    @default("PRESENT") // PRESENT | LATE | CHECKED_OUT | ABSENT
+  verificationMethod String    @default("FACE_VERIFIED") // FACE_VERIFIED | MANUAL_ADMIN
+  matchScore         Float?
+  livenessPassed     Boolean   @default(false)
+  snapshotName       String?
+  notes              String?
+  verifiedById       String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  hostel     Hostel? @relation(fields: [hostelId], references: [id], onDelete: SetNull)
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verifiedBy User?   @relation("AttendanceVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@unique([userId, date])
+  @@index([hostelId, date])
+  @@index([userId, date])
 }
